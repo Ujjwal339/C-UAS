@@ -56,7 +56,10 @@ c-uas-unified/
 │   └── test_mavlink_follower.py     # Unit tests for standoff clamping, rate limits, and pilot override
 └── runs/
     └── visual_check/                # Sample annotated inference frames (mavic_clip_snap_*.jpg)
-**## Installation & Setup**
+
+---
+
+## Installation & Setup
 1.Create Virtual EnvironmentBashpython3 -m venv cuas-venv
 source cuas-venv/bin/activate
 pip install --upgrade pip
