@@ -522,7 +522,3 @@ Add the exact dataset citations, licenses, source links, and model
 attribution here before public release. The presence of a dataset in a
 training pipeline does not imply permission to redistribute it.
 
-## License
-
-Add the repository's chosen license here. Until a license is included,
-reuse and redistribution permissions should not be assumed.
