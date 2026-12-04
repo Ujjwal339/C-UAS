@@ -2,8 +2,6 @@
 
 Edge Counter-Unmanned Aircraft System (Counter-UAS) perception, multi-target tracking, state supervision, and autonomous MAVLink guidance pipeline designed for **NVIDIA Jetson Orin** and **Pixhawk** flight controllers.
 
----
-
 ## Overview
 
 `c-uas-unified` executes an end-to-end sense-track-decide-act loop at the tactical edge:
@@ -16,8 +14,6 @@ Edge Counter-Unmanned Aircraft System (Counter-UAS) perception, multi-target tra
 4. **Deterministic State Supervision:** Transitions across `PREVIEW_SCAN` -> `TRACKING` -> `READY` -> `ACTIVE` (or `FAULT`) using dwell timers, confidence thresholds, coasting, and dropout lock-holds.
 5. **Clamped MAVLink Guidance:** Emits body-frame velocity (`vx`, `vy`, `vz`) and yaw-rate commands (`SET_POSITION_TARGET_LOCAL_NED`) via `pymavlink`, strictly gated by minimum standoff distance, velocity/yaw clamps, pilot RC mode overrides, and explicit `--engage` arming.
 6. **Multi-Client Web HUD:** Serves an asynchronous FastAPI + Uvicorn telemetry and MJPEG video dashboard (`0.0.0.0:8080`) accessible simultaneously from multiple browsers/devices over LAN or Tailscale.
-
----
 
 ## Repository Structure
 
@@ -60,7 +56,8 @@ c-uas-unified/
 │   └── test_mavlink_follower.py     # Unit tests for standoff clamping, rate limits, and pilot override
 └── runs/
     └── visual_check/                # Sample annotated inference frames (mavic_clip_snap_*.jpg)
-Installation & Setup1. Create Virtual EnvironmentBashpython3 -m venv cuas-venv
+# Installation & Setup
+1.Create Virtual EnvironmentBashpython3 -m venv cuas-venv
 source cuas-venv/bin/activate
 pip install --upgrade pip
 pip install -r requirements.txt
@@ -82,4 +79,3 @@ Common CLI FlagsFlagDefaultDescription--sourceargus://0Video source (argus://0, 
 Live Annotated Stream (/video_feed): Non-blocking async MJPEG stream supporting multiple concurrent viewers across laptops, tablets, and mobile browsers.Real-Time Telemetry (/ws/telemetry): Live WebSocket feed displaying state transitions, target class/confidence, estimated range, standoff safety alerts, velocity setpoints (vx, vy, vz, yaw_rate), multi-target priority queue, and supervisor logs.Operator Controls: Pause/resume video stream per client and stamp operator markers (POST /api/event) into the live event log.Running TestsRun the automated unit and safety verification suite before field deployment:Bashcd c-uas-unified
 PYTHONPATH=. pytest -v tests/
 Safety & Operational GuidelinesPropellers Off on Bench: Always remove all propellers before running with --mavlink and --engage on the bench.RC Override Priority: Configure a physical transmitter switch for LOITER or STABILIZE mode; MAVLinkFollower immediately yields control if the pilot exits GUIDED mode.Standoff & Velocity Clamps: Never disable minimum standoff distance checks or body-frame velocity/yaw rate saturation limits in configs/mission_profile.yaml.
----
