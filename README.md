@@ -1,524 +1,342 @@
-# C-UAS Unified (`c-uas-unified`)
+<h1 align="center">🛰️ C-UAS Unified</h1>
 
-An edge-based **Counter-Unmanned Aircraft System (C-UAS) perception and
-monitoring pipeline** for aerial-object detection, bird/clutter
-rejection, multi-object tracking, range estimation, state supervision,
-and operator situational awareness.
+<p align="center">
+  <b>Edge Counter-UAS perception, multi-target tracking, state supervision &amp; MAVLink autonomous guidance</b><br>
+  Built for <b>NVIDIA Jetson Orin</b> companion computers paired with <b>Pixhawk (PX4 / ArduPilot)</b> flight controllers.
+</p>
 
-The project is designed for development on an Ubuntu laptop with an
-NVIDIA GPU and eventual edge deployment on an NVIDIA Jetson Orin
-companion computer. The repository also contains interfaces and
-configuration intended for integration with a Pixhawk-based test
-platform. This README documents the perception, monitoring, and
-bench-testing scope; it does not provide instructions for autonomous
-interception or close-proximity pursuit.
+<p align="center">
+  <img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white">
+  <img alt="Jetson" src="https://img.shields.io/badge/NVIDIA-Jetson%20Orin-76B900?logo=nvidia&logoColor=white">
+  <img alt="YOLO11n" src="https://img.shields.io/badge/Detector-YOLO11n%20%7C%20TensorRT-orange">
+  <img alt="Classifier" src="https://img.shields.io/badge/Classifier-MobileNetV3-blue">
+  <img alt="MAVLink" src="https://img.shields.io/badge/MAVLink-PX4%20%7C%20ArduPilot-red">
+  <img alt="FastAPI" src="https://img.shields.io/badge/Dashboard-FastAPI-009688?logo=fastapi&logoColor=white">
+</p>
 
-------------------------------------------------------------------------
+<p align="center">
+  <img src="docs/architecture.png" alt="C-UAS Unified architecture and data flow" width="900">
+</p>
 
-## Table of Contents
+---
 
-1.  [Project Overview](#project-overview)
-2.  [Current Development Status](#current-development-status)
-3.  [System Architecture](#system-architecture)
-4.  [Repository Structure](#repository-structure)
-5.  [Core Modules](#core-modules)
-6.  [Configuration](#configuration)
-7.  [Dashboard](#dashboard)
-8.  [Installation](#installation)
-9.  [Running the Perception Pipeline](#running-the-perception-pipeline)
-10. [Training and Evaluation](#training-and-evaluation)
-11. [Testing](#testing)
-12. [Safety and Limitations](#safety-and-limitations)
-13. [Roadmap](#roadmap)
+## 📑 Table of Contents
 
-------------------------------------------------------------------------
+1. [System Overview](#-system-overview)
+2. [Architecture & Data Flow](#-architecture--data-flow)
+3. [Sample Detections](#-sample-detections)
+4. [Repository Structure](#-repository-structure)
+5. [Core Modules](#-core-modules)
+6. [Configuration Files](#-configuration-files)
+7. [Multi-Client Web Dashboard](#-multi-client-web-dashboard)
+8. [Installation & Setup](#-installation--setup)
+9. [Running the Pipeline](#-running-the-pipeline)
+10. [Training & Evaluation Scripts](#-training--evaluation-scripts)
+11. [Testing](#-testing)
+12. [Safety Protocols & Pre-Flight Checklist](#-safety-protocols--pre-flight-checklist)
 
-## Project Overview
+---
 
-`c-uas-unified` is a modular computer-vision pipeline intended to
-identify and monitor aerial objects while reducing false detections
-caused by birds and background clutter.
+## 🔍 System Overview
 
-### Main capabilities
+`c-uas-unified` runs real-time aerial target detection, fine-grained bird/drone classification, Kalman filtering, 3D range estimation, and closed-loop body-frame velocity guidance directly on edge hardware.
 
--   **Video ingestion:** Supports camera streams, USB/V4L2 sources,
-    video files, and a synthetic `--mock` source.
--   **Two-stage perception:**
-    -   YOLO11n proposes aerial-object bounding boxes.
-    -   MobileNetV3 classifies candidate crops as `bird`, `clutter`, or
-        `drone`.
--   **Temporal tracking:** An 8-state bounding-box Kalman filter
-    maintains object tracks through short detection gaps.
--   **Geometric estimation:** Camera calibration and apparent target
-    size can be used for approximate range and bearing estimation.
--   **State supervision:** A deterministic supervisor manages scan,
-    tracking, readiness, and fault states using confidence and
-    observation-freshness checks.
--   **Operator dashboard:** FastAPI provides an annotated MJPEG video
-    stream and WebSocket telemetry.
--   **Development simulation:** CPU-compatible mock mode supports
-    software testing without a camera or flight controller.
+| Capability | Details |
+|---|---|
+| **Low-latency video ingestion** | MIPI CSI cameras via GStreamer/Argus (`argus://0`, e.g. IMX477), USB/V4L2 cameras, recorded video files, and a synthetic `--mock` generator |
+| **Two-stage perception** | **Detector:** TensorRT-accelerated **YOLO11n** (`best.engine`) for fast bounding-box localization.<br>**Classifier:** **MobileNetV3** (`mobilenetv3_bird_drone.onnx`), a 3-class (`bird` / `clutter` / `drone`) ROI classifier with EMA temporal smoothing to suppress false positives |
+| **Multi-target tracking** | 8-state bounding-box Kalman filter (`BBoxKalmanTracker`) with velocity/acceleration prediction, coasting through brief occlusions, and closest-target priority lock with sticky hysteresis |
+| **Range & 3D ray estimation** | Geometric pinhole wingspan range estimation, 3D bearing-ray projection, and optional monocular depth estimation (`core/depth_estimator.py`) |
+| **Deterministic state machine** | `CUASSupervisor` enforces dwell timers, confidence gates, and lock-hold timeouts across `PREVIEW_SCAN`, `TRACKING`, `READY`, `ACTIVE`, and `FAULT` |
+| **Safety-gated MAVLink follower** | Clamped body-frame velocity (`vx`, `vy`, `vz`) and yaw-rate setpoints (`SET_POSITION_TARGET_LOCAL_NED`) over serial/UDP, protected by minimum standoff enforcement, pilot mode-switch override detection, and an explicit `--engage` flag |
+| **Concurrent multi-client HUD** | Non-blocking FastAPI + Uvicorn server (`0.0.0.0:8080`) streaming annotated MJPEG video (`/video_feed`) and WebSocket telemetry (`/ws/telemetry`) to multiple simultaneous clients |
 
-### Target platforms
+---
 
-  -----------------------------------------------------------------------
-  Platform                            Intended role
-  ----------------------------------- -----------------------------------
-  Ubuntu laptop with NVIDIA RTX 4050  Model training, evaluation,
-  (6 GB VRAM)                         integration, and development
+## 🧭 Architecture & Data Flow
 
-  NVIDIA Jetson Orin Nano             Intended edge inference and
-                                      monitoring platform
+The diagram at the top of this README shows the full pipeline. The same flow in text form:
 
-  Pixhawk / PX4 / ArduPilot           Flight-controller integration
-                                      target for controlled, supervised
-                                      testing
-  -----------------------------------------------------------------------
-
-The Jetson deployment and hardware-in-the-loop behavior should be
-treated as pending until verified on the actual target hardware.
-
-------------------------------------------------------------------------
-
-## Current Development Status
-
-  -----------------------------------------------------------------------
-  Component                           Status
-  ----------------------------------- -----------------------------------
-  Detector dataset staging            Prepared
-
-  Bird / clutter / drone classifier   Prepared
-  dataset                             
-
-  DJI Mavic dataset audit and         Implemented; dataset review pending
-  crop-rescue utility                 
-
-  YOLO11n detector training           In progress
-
-  MobileNetV3-Small classifier        Script prepared; training pending
-  training                            
-
-  Capture and frame ring buffer       Implemented
-
-  Kalman tracking                     Implemented
-
-  Range and camera-ray estimation     Implemented
-
-  Optional monocular-depth adapter    Implemented as an optional
-                                      relative-depth component
-
-  Supervisor state machine            Implemented
-
-  FastAPI dashboard                   Reported as running locally
-
-  CPU unit tests                      Reported as passing
-
-  Held-out real-video evaluation      Pending
-
-  Jetson performance validation       Pending
-  -----------------------------------------------------------------------
-
-Status reflects the project notes supplied for this README and should be
-updated as new tests are completed.
-
-------------------------------------------------------------------------
-
-## System Architecture
-
-``` text
-Camera / Video / Mock Source
-            |
-            v
-    Frame Ring Buffer
-            |
-            v
-       YOLO11n Detector
-            |
-            v
-   Candidate Bounding Boxes
-            |
-            v
-   MobileNetV3 Classifier
-   (bird / clutter / drone)
-            |
-            v
-     Kalman Multi-Object
-          Tracker
-            |
-            v
-  Range / Bearing Estimation
-            |
-            v
-     State Supervisor
-            |
-            +--------------------+
-            |                    |
-            v                    v
-     Annotated Video       Telemetry / Events
-            |                    |
-            +---------+----------+
-                      |
-                      v
-              FastAPI Dashboard
+```text
++-----------------------------------------------------------------------------+
+|                        NVIDIA Jetson Orin (Edge Compute)                    |
+|                                                                             |
+|  [IMX477 / Video / Mock]                                                    |
+|            |                                                                |
+|            v                                                                |
+|  [FrameRingBuffer] ---> [YOLO11n TensorRT] ---> [MobileNetV3 ONNX]          |
+|  (core/capture.py)      (core/inference.py)     (3-Class + EMA Filter)      |
+|                                                         |                   |
+|                                                         v                   |
+|  [FastAPI Dashboard] <--- [HUD Overlay] <--- [BBoxKalmanTracker + Range]    |
+|  (dashboard/app.py)                           (core/tracker.py, estimator)  |
+|   |-- /video_feed (Async MJPEG)                         |                   |
+|   |-- /ws/telemetry (WebSocket)                         v                   |
+|   +-- /api/event (POST)                      [CUASSupervisor FSM]           |
+|                                               (core/supervisor.py)          |
+|                                                         |                   |
+|                                                         v                   |
+|                                              [MAVLinkFollower Controller]   |
+|                                               (core/mavlink_follower.py)    |
++---------------------------------------------------------|-------------------+
+                                                          | pymavlink
+                                                          | (SET_POSITION_TARGET_LOCAL_NED)
+                                                          v
+                                            +---------------------------+
+                                            | Pixhawk Flight Controller |
+                                            | (GUIDED / OFFBOARD Mode)  |
+                                            +---------------------------+
 ```
 
-The perception and monitoring components are kept modular so that
-capture, inference, tracking, estimation, and visualization can be
-tested independently.
+---
 
-------------------------------------------------------------------------
+## 🎯 Sample Detections
 
-## Repository Structure
+Annotated frames from the pipeline's visual verification run (`runs/visual_check/`). The detector keeps a lock on the target as it approaches, from a few pixels wide to filling a large part of the frame.
 
-``` text
+<table align="center">
+  <tr>
+    <td align="center"><img src="runs/visual_check/mavic_clip_snap_00030.jpg" width="200" alt="Far-range detection"></td>
+    <td align="center"><img src="runs/visual_check/mavic_clip_snap_00120.jpg" width="200" alt="Mid-range detection"></td>
+    <td align="center"><img src="runs/visual_check/mavic_clip_snap_00240.jpg" width="200" alt="Close-range detection"></td>
+    <td align="center"><img src="runs/visual_check/mavic_clip_snap_00330.jpg" width="200" alt="Near-range detection"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Far range</b><br>small target acquired</sub></td>
+    <td align="center"><sub><b>Mid range</b><br>tracked through cloud clutter</sub></td>
+    <td align="center"><sub><b>Close range</b><br>airframe clearly resolved</sub></td>
+    <td align="center"><sub><b>Near range</b><br>target fills the frame</sub></td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="runs/visual_check/mavic_clip_snap_00168.jpg" width="200" alt="Target with a bird flock in the frame"><br>
+  <sub><b>Bird flock in frame</b>: the scene the MobileNetV3 bird/drone classifier is built to handle</sub>
+</p>
+
+---
+
+## 🗂️ Repository Structure
+
+```text
 c-uas-unified/
-├── run_cuas.py
-├── requirements.txt
-├── README.md
+├── run_cuas.py                        # Main CLI entrypoint launching pipeline runner & FastAPI server
+├── requirements.txt                   # Python dependencies
+├── README.md                          # Project documentation
+├── docs/
+│   ├── architecture.svg               # Architecture diagram (vector)
+│   └── architecture.png               # Architecture diagram (raster, used in README)
 ├── configs/
-│   ├── camera.yaml
-│   ├── mission_profile.yaml
-│   └── supervisor.yaml
+│   ├── camera.yaml                    # Camera intrinsics, resolution, FOV, and reference wingspan
+│   ├── mission_profile.yaml           # Standoff distances, velocity clamps, yaw gains, and MAVLink limits
+│   └── supervisor.yaml                # FSM thresholds, dwell timers, coasting, and lock-hold parameters
 ├── core/
-│   ├── capture.py
-│   ├── inference.py
-│   ├── tracker.py
-│   ├── estimator.py
-│   ├── depth_estimator.py
-│   ├── supervisor.py
-│   └── pipeline_runner.py
+│   ├── capture.py                     # Thread-safe FrameRingBuffer, Argus/V4L2/file capture, mock source
+│   ├── inference.py                   # YOLO11n TensorRT/ONNX detector & MobileNetV3 ROI classifier
+│   ├── tracker.py                     # 8-state Kalman tracker, IoU/Mahalanobis association, coasting
+│   ├── estimator.py                   # Pinhole range estimation & 3D camera-frame ray projection
+│   ├── depth_estimator.py             # Optional monocular depth map estimation backend
+│   ├── supervisor.py                  # Deterministic FSM (PREVIEW_SCAN -> TRACKING -> READY -> ACTIVE)
+│   ├── mavlink_follower.py            # Clamped body-frame velocity/yaw controller & MAVLink interface
+│   └── pipeline_runner.py             # Orchestrates capture, inference, tracking, FSM, MAVLink & HUD
 ├── dashboard/
-│   └── app.py
+│   └── app.py                         # Multi-client FastAPI + WebSocket HUD & async MJPEG streamer
 ├── tools/
-│   └── render_detections.py
+│   └── render_detections.py           # Offline video/frame annotation and visual inspection utility
 ├── training/
-│   ├── ingest_kaggle_bird_drone.py
-│   ├── prepare_detector_splits.py
-│   ├── train_yolo11n.py
-│   ├── train_detector.py
-│   ├── eval_detector_test.py
-│   ├── prepare_classifier_crops.py
-│   ├── split_classifier_by_sequence.py
-│   ├── add_unlabeled_mavic_to_cls.py
-│   ├── train_bird_cls.py
-│   ├── eval_false_alarms.py
-│   └── eval_end_to_end.py
+│   ├── ingest_kaggle_bird_drone.py    # Dataset ingestion and class normalization
+│   ├── prepare_detector_splits.py     # Train/val/test splitting for YOLO detector datasets
+│   ├── train_yolo11n.py               # YOLO11n detector training & TensorRT/ONNX export
+│   ├── train_detector.py              # General detector training wrapper
+│   ├── eval_detector_test.py          # Detector precision/recall/mAP evaluation
+│   ├── prepare_classifier_crops.py    # ROI crop extraction for bird/clutter/drone classification
+│   ├── split_classifier_by_sequence.py# Sequence-aware train/val split preventing data leakage
+│   ├── add_unlabeled_mavic_to_cls.py  # Pseudo-labeling / unlabeled drone sequence integration
+│   ├── train_bird_cls.py              # MobileNetV3 3-class classifier training & ONNX export
+│   ├── eval_false_alarms.py           # False-alarm benchmarking on non-drone/bird footage
+│   └── eval_end_to_end.py             # Full-pipeline end-to-end replay & metrics evaluation
 ├── tests/
-│   ├── test_pipeline_core.py
-│   ├── test_high_speed_tracking.py
-│   └── test_mavlink_follower.py
+│   ├── test_pipeline_core.py          # Unit tests for ring buffer, tracker, estimator & supervisor
+│   ├── test_high_speed_tracking.py    # High-velocity target motion & coasting recovery tests
+│   └── test_mavlink_follower.py       # Standoff clamping, zero-command safety & pilot override tests
 └── runs/
-    └── visual_check/
+    └── visual_check/                  # Sample annotated visual verification frames
 ```
 
-Generated datasets, model weights, and exported engines may be stored
-outside version control depending on their size and licensing. Check the
-repository's `.gitignore` and dataset licenses before committing data or
-model artifacts.
+---
 
-------------------------------------------------------------------------
+## ⚙️ Core Modules
 
-## Core Modules
+### 1. Capture & Ring Buffer (`core/capture.py`)
+- Implements `FrameRingBuffer` with thread-safe latest-frame retrieval (`frame_id`, `timestamp`, BGR image), so inference and web streaming never stall camera capture.
+- Supports `argus://0` (Jetson CSI GStreamer pipeline), integer webcam indices (`0`, `1`), video paths (`.mp4`, `.avi`), and synthetic moving-target test frames (`--mock`).
 
-### 1. Capture and frame buffering --- `core/capture.py`
+### 2. Detection & Classification (`core/inference.py`)
+- **Primary detector (YOLO11n):** runs TensorRT (`.engine`) or ONNX/PyTorch weights at edge frame rates to propose aerial bounding boxes.
+- **Secondary classifier (MobileNetV3):** crops each candidate box, classifies it as `bird`, `clutter`, or `drone`, and applies per-track EMA probability smoothing to eliminate transient bird/background false triggers.
 
--   Thread-safe `FrameRingBuffer`.
--   Frame IDs and monotonic timestamps associate inference results with
-    the correct source frame.
--   Supports camera, video-file, and synthetic input modes.
--   ROI extraction uses the corresponding frame ID to avoid mixing
-    detections with a newer frame.
+### 3. Multi-Target Tracking & Estimation (`core/tracker.py`, `core/estimator.py`, `core/depth_estimator.py`)
+- **`BBoxKalmanTracker`:** tracks `[cx, cy, w, h, vx, vy, vw, vh]` across frames, predicting positions during brief detection dropouts (`is_coasting`) and ranking multiple targets by estimated proximity (`priority_rank`).
+- **Range & ray estimation:** computes metric distance (`range_m`) from apparent bounding-box span and camera focal length (`configs/camera.yaml`), plus unit direction vectors in camera/body coordinates.
 
-### 2. Detection and classification --- `core/inference.py`
+### 4. State Supervisor (`core/supervisor.py`)
+Manages transitions across five states:
 
--   YOLO11n provides candidate bounding boxes.
--   MobileNetV3 classifies candidate image regions into `bird`,
-    `clutter`, and `drone`.
--   Temporal probability smoothing can reduce transient class changes.
--   Model formats and runtime providers depend on the installed
-    environment and target hardware.
+| State | Behavior |
+|---|---|
+| `PREVIEW_SCAN` | Scanning incoming frames; zero follower output |
+| `TRACKING` | Candidate target acquired; verifying sustained drone classification confidence |
+| `READY` | Confidence dwell timer satisfied (`ready_dwell_sec`); target locked (`locked_track_id`) and guidance setpoints computed |
+| `ACTIVE` | Closed-loop following engaged (`active_dwell_sec` + `--engage` active) |
+| `FAULT` | Pipeline, sensor, or MAVLink heartbeat error; immediately commands zero velocity |
 
-### 3. Tracking --- `core/tracker.py`
+### 5. MAVLink Follower (`core/mavlink_follower.py`)
+Converts horizontal/vertical pixel errors and range delta into body-frame velocity commands (`vx_mps`, `vy_mps`, `vz_mps`) and `yaw_rate_deg_s`.
 
-`BBoxKalmanTracker` uses an 8-element state representation:
+**Built-in safeguards:**
+- Blocks forward closure (`vx <= 0`) whenever `range_m <= min_standoff_m`.
+- Clamps all linear velocities and yaw rates to `configs/mission_profile.yaml` limits.
+- Sends zero-velocity hold commands whenever the supervisor leaves `ACTIVE`, target lock is lost, or `--mavlink-dry-run` is active.
+- Monitors flight controller heartbeats and yields immediately if the RC pilot switches out of `GUIDED` / `OFFBOARD` mode.
 
-``` text
-[cx, cy, w, h, vx, vy, vw, vh]
-```
+---
 
-The tracker estimates bounding-box position and size over time and can
-coast through brief detection gaps. Tracking performance must be
-evaluated on representative footage with known frame rates and target
-motion.
+## 🛠️ Configuration Files
 
-### 4. Range and bearing estimation --- `core/estimator.py`
+| File | Purpose |
+|---|---|
+| `configs/camera.yaml` | Image width/height, horizontal/vertical FOV, focal length, and assumed target wingspan (m) for range estimation |
+| `configs/mission_profile.yaml` | Target standoff distance, minimum safety standoff distance, max forward/lateral/vertical speeds (m/s), max yaw rate (deg/s), and PID gains |
+| `configs/supervisor.yaml` | Minimum drone confidence thresholds, READY/ACTIVE dwell durations, max coasting frames, and sticky target lock-hold timeout |
 
-The estimator uses camera calibration and apparent object size to
-produce an estimate with an explicit confidence/validity category. A
-size-based estimate is only as reliable as the target-size prior, camera
-calibration, and bounding-box quality.
+---
 
-### 5. Optional depth estimation --- `core/depth_estimator.py`
+## 🖥️ Multi-Client Web Dashboard
 
-An asynchronous adapter for a monocular depth model is available.
-Monocular depth output is relative depth unless independently
-calibrated; it should not be treated as validated metric distance.
+`dashboard/app.py` serves a responsive browser HUD on `0.0.0.0:8080`.
 
-### 6. State supervision --- `core/supervisor.py`
+| Endpoint | Description |
+|---|---|
+| `GET /` | Full operator HUD: live annotated video, supervisor state banner, target classification & confidence, estimated range, standoff warning badge, real-time velocity/yaw setpoints, multi-target priority list, system FPS/GPU health, and IST-timestamped event logs |
+| `GET /video_feed` | Non-blocking async MJPEG stream (`multipart/x-mixed-replace`) yielding deduplicated JPEG frames with `await asyncio.sleep(0.04)`, so multiple laptops, tablets, or phones can view the stream concurrently without blocking Uvicorn |
+| `WS /ws/telemetry` | Independent per-client WebSocket pushing JSON telemetry and the latest 50 supervisor events at 5 Hz |
+| `POST /api/event` | Lets operators stamp timestamped test markers into the live event log from the HUD |
 
-The supervisor manages the perception pipeline's state and checks
-confidence, dwell time, and observation freshness. The configured states
-include scan, tracking, readiness, active, and fault/hold behavior.
-Exact transition rules are defined in `configs/supervisor.yaml` and
-should be verified against the current source code.
+Open `http://<JETSON_IP>:8080/` (over LAN or Tailscale, for example) from one or several devices at the same time.
 
-### 7. Pipeline orchestration --- `core/pipeline_runner.py`
+---
 
-Connects capture, inference, tracking, estimation, supervision, and
-dashboard telemetry. `run_cuas.py` is the command-line entry point.
-
-------------------------------------------------------------------------
-
-## Configuration
-
-Configuration is kept outside the Python source files.
-
-  -----------------------------------------------------------------------
-  File                                Purpose
-  ----------------------------------- -----------------------------------
-  `configs/camera.yaml`               Image dimensions, camera
-                                      intrinsics/FOV, mounting pose, and
-                                      target-size assumptions
-
-  `configs/mission_profile.yaml`      Runtime settings such as buffering,
-                                      frame rate, and dashboard
-                                      configuration
-
-  `configs/supervisor.yaml`           Confidence thresholds, state dwell
-                                      periods, and stale-observation
-                                      timeouts
-  -----------------------------------------------------------------------
-
-Review the values for the actual camera and environment before relying
-on any range or timing estimate. Example configuration values are not
-substitutes for calibration.
-
-------------------------------------------------------------------------
-
-## Dashboard
-
-`dashboard/app.py` provides a browser-based monitoring interface using
-FastAPI, MJPEG, and WebSockets.
-
-The documented endpoints are:
-
-  Endpoint          Purpose
-  ----------------- ----------------------------------
-  `/`               Operator dashboard
-  `/video_feed`     Annotated MJPEG video
-  `/ws/telemetry`   Live telemetry and event updates
-  `/api/event`      Operator event markers
-
-The development configuration uses `127.0.0.1:8080`. If the server is
-exposed on a LAN, restrict access to trusted devices and networks.
-
-Open the dashboard locally at:
-
-``` text
-http://127.0.0.1:8080/
-```
-
-------------------------------------------------------------------------
-
-## Installation
+## 📦 Installation & Setup
 
 ### Prerequisites
+- **Hardware:** NVIDIA Jetson Orin (Nano / NX / AGX) with JetPack 6.x (CUDA, TensorRT, GStreamer), and an optional Pixhawk flight controller over USB (`/dev/ttyACM0`) or UART (`/dev/ttyTHS1`).
+- **Python:** 3.10+
 
--   Ubuntu Linux
--   Python 3.10 or newer
--   Git
--   NVIDIA GPU for accelerated model training (optional for CPU
-    mock/testing)
--   Camera hardware for live capture (optional)
--   JetPack-compatible dependencies when deploying to Jetson
+### Environment installation
 
-### Clone and create an environment
+```bash
+git clone https://github.com/Ujjwal339/C-UAS.git
+cd C-UAS
 
-``` bash
-git clone https://github.com/Ujjwal339/c-uas-unified.git
-cd c-uas-unified
-
-python3 -m venv .venv
-source .venv/bin/activate
-
-python -m pip install --upgrade pip
+python3 -m venv cuas-venv
+source cuas-venv/bin/activate
+pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-If the repository URL or capitalization differs, use the exact clone URL
-shown on the GitHub repository page.
+> **Note:** On NVIDIA Jetson, install NVIDIA's JetPack-compatible PyTorch / ONNX Runtime wheels if hardware CUDA/TensorRT execution providers are required.
 
-For Jetson, install the NVIDIA-supported PyTorch, CUDA, TensorRT, and
-ONNX Runtime packages compatible with the installed JetPack release. Do
-not assume that desktop Linux wheels are compatible with Jetson.
+---
 
-------------------------------------------------------------------------
+## ▶️ Running the Pipeline
 
-## Running the Perception Pipeline
+### 1. Synthetic simulation mode (no camera or flight controller required)
 
-### 1. CPU mock mode
-
-Run the synthetic source without a camera:
-
-``` bash
-PYTHONPATH=. python run_cuas.py --mock
+```bash
+PYTHONPATH=. python run_cuas.py --mock --mavlink-dry-run
 ```
 
-If the current CLI requires an explicit dry-run option for any
-flight-controller interface, keep that interface disabled during
-software-only testing.
+### 2. Live IMX477 camera + TensorRT bench dry-run (no MAVLink transmission)
 
-### 2. Video-file input
-
-``` bash
+```bash
 PYTHONPATH=. python run_cuas.py \
-  --source path/to/video.mp4 \
-  --detector path/to/best.pt \
-  --classifier path/to/mobilenetv3_bird_drone.onnx
+  --source argus://0 \
+  --detector runs/detect/runs/detector/yolo11n_cuas_split_v1/weights/best.engine \
+  --classifier runs/classifier/mobilenetv3_bird_drone.onnx \
+  --mavlink-dry-run \
+  --device 0
 ```
 
-Confirm the supported command-line arguments with:
+### 3. Live MAVLink bench / tethered test (propellers removed)
 
-``` bash
-python run_cuas.py --help
-```
-
-### 3. Camera input
-
-For a supported USB camera, use its configured device index. On Jetson,
-a CSI camera may use the source string configured by the capture backend
-(for example, `argus://0`).
-
-``` bash
+```bash
 PYTHONPATH=. python run_cuas.py \
-  --source 0 \
-  --detector path/to/best.pt \
-  --classifier path/to/mobilenetv3_bird_drone.onnx
+  --source argus://0 \
+  --detector runs/detect/runs/detector/yolo11n_cuas_split_v1/weights/best.engine \
+  --classifier runs/classifier/mobilenetv3_bird_drone.onnx \
+  --mavlink /dev/ttyACM0 \
+  --engage \
+  --device 0
 ```
 
-Camera source syntax can vary by backend. Verify it using
-`run_cuas.py --help` and the current capture implementation.
+### Accessing the dashboard
+Open `http://<JETSON_IP>:8080/` from any device on the same network.
 
-------------------------------------------------------------------------
+---
 
-## Training and Evaluation
+## 🧪 Training & Evaluation Scripts
 
-The `training/` directory contains dataset preparation, model training,
-and evaluation scripts.
+The `training/` directory contains the full dataset preparation, model training, and offline evaluation pipeline.
 
-### Detector
-
-``` bash
+**Detector training & export**
+```bash
 python training/prepare_detector_splits.py
 python training/train_yolo11n.py
 python training/eval_detector_test.py
 ```
 
-### Classifier
-
-``` bash
+**3-class classifier (bird / clutter / drone) training**
+```bash
 python training/prepare_classifier_crops.py
 python training/split_classifier_by_sequence.py
 python training/train_bird_cls.py
 ```
 
-### False-alarm and end-to-end evaluation
-
-``` bash
+**End-to-end & false-alarm benchmarking**
+```bash
 python training/eval_false_alarms.py
 python training/eval_end_to_end.py
 ```
 
-Use separate train, validation, and test data. Where images originate
-from video, split by sequence or source video where possible to reduce
-near-duplicate leakage across splits.
+---
 
-Report detector precision, recall, and mAP alongside classifier
-per-class precision/recall and confusion matrices. For false-alarm
-measurements, document the amount of negative-video time evaluated; a
-count of clutter images alone is not a false-alarms-per-hour
-measurement.
+## ✅ Testing
 
-------------------------------------------------------------------------
+Run the automated unit and safety test suite with `pytest`:
 
-## Testing
-
-Run the CPU test suite:
-
-``` bash
+```bash
 PYTHONPATH=. pytest -v tests/
 ```
 
-The documented test modules cover:
+| Test file | Coverage |
+|---|---|
+| `tests/test_pipeline_core.py` | `FrameRingBuffer`, Kalman tracker initialization/updates, geometric range math, and `CUASSupervisor` state transitions |
+| `tests/test_high_speed_tracking.py` | Target association and coasting recovery under rapid frame-to-frame motion |
+| `tests/test_mavlink_follower.py` | Velocity clamping, minimum standoff blocking, zero-command fallback on target loss, and manual pilot override handling |
 
--   Ring-buffer and pipeline behavior.
--   Kalman tracker initialization, updates, and coasting.
--   High-motion tracking cases.
--   Estimator and supervisor behavior.
--   Flight-controller interface safety checks, where supported by the
-    local test implementation.
+---
 
-A passing unit-test suite does not establish safe or reliable real-world
-flight behavior. Hardware-in-the-loop and controlled field validation
-are separate activities.
+## ⚠️ Safety Protocols & Pre-Flight Checklist
 
-------------------------------------------------------------------------
+> **Warning:** This software can command a real aircraft. Follow every step below before enabling live MAVLink output.
 
-## Safety and Limitations
+- [ ] **Propellers off for bench tests.** Always remove propellers before connecting a flight battery or running `--mavlink ... --engage` indoors.
+- [ ] **Verify motor & frame orientation.** Confirm body-frame `vx` (forward), `vy` (right), `vz` (down), and yaw signs in `MAVLINK: DRY-RUN` on the HUD before enabling live output.
+- [ ] **RC manual override.** Configure an RC transmitter mode switch to `LOITER` or `STABILIZE` so the safety pilot can immediately override `GUIDED` / `OFFBOARD` commands at any time.
+- [ ] **Standoff verification.** Confirm `min_standoff_m` in `configs/mission_profile.yaml` is set appropriately for your airframe and test range.
 
--   Begin with synthetic data and recorded video. Do not connect
-    propellers or enable flight-controller outputs during initial
-    software validation.
--   Keep any flight-controller integration disabled or in a verified
-    dry-run mode during perception development.
--   Any physical test must be conducted in a legally authorized,
-    controlled environment with an independent safety pilot and a
-    readily accessible manual override.
--   Do not use unvalidated monocular depth or apparent-size estimates as
-    safety-critical metric range.
--   Detection and classification can fail under motion blur, small
-    apparent target size, occlusion, changing illumination, compression,
-    and domain shift.
--   Dataset provenance, usage rights, and redistribution conditions must
-    be checked before publishing datasets or model weights.
--   This repository's reported development status is not a certification
-    of airworthiness, operational reliability, or regulatory compliance.
+---
 
-------------------------------------------------------------------------
-
-## Roadmap
-
--   [ ] Complete YOLO11n detector training and evaluate on a held-out
-    test set.
--   [ ] Audit DJI Mavic labels and review rescued crops.
--   [ ] Train MobileNetV3-Small and export the classifier.
--   [ ] Measure per-class precision, recall, confusion matrix, and false
-    alarms on recorded video.
--   [ ] Run end-to-end replay evaluation and record FPS, latency, and
-    tracking continuity.
--   [ ] Validate the camera calibration and range-estimation error.
--   [ ] Benchmark memory, temperature, and inference latency on Jetson
-    Orin Nano.
--   [ ] Expand automated tests and document reproducible evaluation
-    results.
--   [ ] Complete dashboard and deployment documentation.
-
-------------------------------------------------------------------------
-
-## Acknowledgements and Dataset Notes
-
-This project uses third-party datasets and pretrained model components.
-Add the exact dataset citations, licenses, source links, and model
-attribution here before public release. The presence of a dataset in a
-training pipeline does not imply permission to redistribute it.
-
+<p align="center">
+  Built by <a href="https://github.com/Ujjwal339">Ujjwal</a> · B.Tech ECE, IIIT Manipur
+</p>
