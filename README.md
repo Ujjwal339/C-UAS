@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img src="<img width="1600" height="933" alt="architecture" src="https://github.com/user-attachments/assets/8c9733f7-e413-4c33-a293-a6ea04be60c0" />
+  <img src="<img width="1600" height="933" alt="architecture" src="[https://github.com/user-attachments/assets/8c9733f7-e413-4c33-a293-a6ea04be60c0](https://github.com/Ujjwal339/C-UAS/blob/main/runs/visual_check/architecture.svg)" />
 " alt="C-UAS Unified architecture and data flow" width="900">
 </p>
 
