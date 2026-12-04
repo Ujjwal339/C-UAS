@@ -10,19 +10,18 @@ __pycache__/
 *.bak*
 *_bak*
 
-# Large model weights & datasets
-runs/**/*.pt
-runs/**/*.onnx
-runs/**/*.engine
-*.engine
-*.onnx
+# Large model weights (excluded from GitHub)
 *.pt
 *.pth
+*.onnx
+*.engine
+*.tflite
+*.pb
+*.bin
+*.safetensors
 
-# Logs, temporary captures & OS files
+# Temporary media & logs outside explicit runs check outputs
 *.log
 *.mp4
 *.avi
-*.jpg
-*.png
 .DS_Store
