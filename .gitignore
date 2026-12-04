@@ -25,3 +25,15 @@ __pycache__/
 *.mp4
 *.avi
 .DS_Store
+
+# Local keys, snapshots, and heavy model weights
+github
+github.pub
+imx477_snap.jpg
+*.bak*
+*_bak*
+*.pt
+*.pth
+*.onnx
+*.onnx.data
+*.engine
