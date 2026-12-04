@@ -1,0 +1,28 @@
+# Virtual environments & Python caches
+.venv/
+cuas-venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Local backup snapshots (kept in folder, excluded from GitHub)
+*.bak*
+*_bak*
+
+# Large model weights & datasets
+runs/**/*.pt
+runs/**/*.onnx
+runs/**/*.engine
+*.engine
+*.onnx
+*.pt
+*.pth
+
+# Logs, temporary captures & OS files
+*.log
+*.mp4
+*.avi
+*.jpg
+*.png
+.DS_Store

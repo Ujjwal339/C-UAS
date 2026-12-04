@@ -1,0 +1,21 @@
+states:
+  - PREVIEW_SCAN
+  - TRACKING
+  - READY
+  - ACTIVE
+  - HOLD_FAULT
+
+timeouts:
+  stale_observation_sec: 0.50
+  ready_dwell_sec: 0.40
+  hold_recovery_sec: 1.50
+
+confidence:
+  detector_min: 0.25
+  drone_cls_min: 0.65
+  bird_reject_max: 0.60
+
+range_contract:
+  known_wingspan_m: 0.65
+  min_valid_range_m: 1.0
+  max_valid_range_m: 500.0

@@ -1,0 +1,16 @@
+intrinsics:
+  fx: 800.0
+  fy: 800.0
+  cx: 320.0
+  cy: 240.0
+
+mount:
+  position_m: [0.0, 0.0, 0.0]
+  roll_deg: 0.0
+  pitch_deg: 0.0
+  yaw_deg: 0.0
+
+target_prior:
+  known_wingspan_m: 0.65
+  min_valid_range_m: 1.0
+  max_valid_range_m: 500.0

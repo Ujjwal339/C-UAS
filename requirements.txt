@@ -1,0 +1,9 @@
+fastapi
+uvicorn[standard]
+pydantic
+websockets
+opencv-python
+numpy
+pymavlink
+ultralytics
+onnxruntime

@@ -1,0 +1,9 @@
+capture:
+  ring_buffer_size: 120
+  default_fps: 30.0
+  jpeg_quality: 80
+
+dashboard:
+  host: "0.0.0.0"
+  port: 8080
+  max_log_events: 200
